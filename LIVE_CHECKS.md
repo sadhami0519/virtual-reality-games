@@ -80,3 +80,9 @@
 ## Phone check before first clinic use
 - Open `https://<laptop-ip>:5173/?test=1&phonecheck=1` on the clinic phone (~8 minutes).
 - Verify `"READY FOR THE HEADSET"` and save/send the `PhoneCheck_<date-time>.json` report before using the phone with participants.
+
+
+## Head tracking on the phone
+- Verify upright landscape view is level (sky above, hills/ground below, play area centred) before placing phone into headset.
+- Verify turning right, tilting toward right shoulder, nodding down, and 30 s stillness on a table behave without drift or inverted axes; test `?orient=` or `?headabs=1` if needed.
+- Re-run Phone Check steps 3 and 4 and recalibrate lean (`bqHeadMathVersion = 2` clears old calibration).

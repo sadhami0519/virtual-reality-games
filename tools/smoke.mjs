@@ -337,5 +337,61 @@ await runCheck('fileNames.fileBaseName', async () => {
   assert.equal(fileBaseName('musicalStatues', 'B2', 'S4', false), 'MusicalStatues_B2_S4');
 });
 
+await runCheck('orientation', async () => {
+  const THREE = await import('three');
+  const {
+    deviceQuaternion,
+    viewVectors,
+    yawOf,
+    applyYawOffset,
+    anglesFromQuaternion,
+  } = await import('../src/core/orientation.js');
+  const r = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0).join(' ');
+  const show = (n, a, b, g, o) => {
+    const v = viewVectors(deviceQuaternion(a, b, g, o));
+    return `${n} ${r(v.forward)} | ${r(v.up)}`;
+  };
+  const qD = deviceQuaternion(90, 90, 0, 0);
+  const yD = yawOf(qD);
+  const ang = (e) => {
+    const a = anglesFromQuaternion(new THREE.Quaternion().setFromEuler(e));
+    return [a.roll, a.pitch, a.yaw].map((x) => Math.round(x) + 0).join(' ');
+  };
+  const d = Math.PI / 180;
+  const actual = [
+    show('A', 0, 90, 0, 0),
+    show('B', 0, 0, -90, 90),
+    show('C', 0, 0, 90, 270),
+    show('D', 90, 90, 0, 0),
+    show('F', 0, 60, 0, 0),
+    `E ${Math.round(yD) + 0} ${r(viewVectors(applyYawOffset(qD, yD)).forward)}`,
+    `G ${ang(new THREE.Euler(0, 0, -30 * d, 'YXZ'))}`,
+    `H ${ang(new THREE.Euler(-30 * d, 0, 0, 'YXZ'))}`,
+    `I ${ang(new THREE.Euler(0, 40 * d, 0, 'YXZ'))}`,
+  ];
+  const expected = [
+    'A 0 0 -1 | 0 1 0',
+    'B 1 0 0 | 0 1 0',
+    'C -1 0 0 | 0 1 0',
+    'D -1 0 0 | 0 1 0',
+    'F 0 -0.5 -0.866 | 0 0.866 -0.5',
+    'E 90 0 0 -1',
+    'G 30 0 0',
+    'H 0 30 0',
+    'I 0 0 40',
+  ];
+  for (let i = 0; i < expected.length; i++) {
+    assert.equal(actual[i], expected[i], `mismatch on line ${i + 1}: ${actual[i]} != ${expected[i]}`);
+  }
+});
+
+await runCheck('version.files', async () => {
+  const { VERSION } = await import('../src/core/version.js');
+  const versionTxt = fs.readFileSync(path.join(rootDir, 'VERSION.txt'), 'utf8').trim();
+  const changelog = fs.readFileSync(path.join(rootDir, 'CHANGELOG.md'), 'utf8');
+  assert.equal(versionTxt, VERSION, `VERSION.txt (${versionTxt}) must match src/core/version.js (${VERSION})`);
+  assert.ok(changelog.includes(VERSION), `CHANGELOG.md must contain version ${VERSION}`);
+});
+
 console.log(`${passed} passed, ${failed} failed, ${skipped} skipped`);
 if (failed > 0) process.exit(1);

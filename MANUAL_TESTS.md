@@ -192,3 +192,16 @@
   - `1280 x 720` (laptop)
   - `360 x 640` (portrait phone)
 - Confirm nothing is clipped horizontally, all screens scroll from the top cleanly, and running `window.__bqInst.auditDom()` on each screen returns `[]` (an empty list).
+
+
+## Head tracking on the phone
+- Hold the phone upright in landscape with the screen facing you (as it sits in the headset):
+  - The horizon is level, hills below and sky above, with the play area straight ahead.
+  - Turn right: the scene slides left and new scenery appears from the right.
+  - Tilt head to the right shoulder: the horizon tilts the opposite way while staying part of a level world.
+  - Nod down: more ground appears.
+  - Leave the phone still on a table for 30 seconds: the view must not slowly turn.
+- Flags to try if something is off:
+  - `?orient=0|90|180|270` if the view is rotated or upside down.
+  - `?headabs=1` if the view drifts or jitters.
+- After updating head orientation math (`bqHeadMathVersion = 2`), run Phone Check steps 3 and 4 again and recalibrate lean (the old calibration is cleared automatically).

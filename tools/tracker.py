@@ -13,7 +13,7 @@ import websockets
 
 p = argparse.ArgumentParser()
 p.add_argument("--mode", choices=["mediapipe", "color"], default="mediapipe")
-p.add_argument("--camera", type=int, default=0)
+p.add_argument("--camera", default="auto")
 p.add_argument("--port", type=int, default=8765)
 p.add_argument("--swap", action="store_true")
 args = p.parse_args()
@@ -73,11 +73,45 @@ def send_hand(hand, x, y, pinch=False):
 
 # ---------- Webcam ----------
 backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
-cap = cv2.VideoCapture(args.camera, backend)
-cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+def open_camera(idx):
+    c = cv2.VideoCapture(idx, backend)
+    c.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    c.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    return c
+
+def probe_cameras():
+    found = []
+    for idx in range(4):
+        c = open_camera(idx)
+        if not c.isOpened():
+            c.release()
+            continue
+        brightness = 0.0
+        for _ in range(20):
+            ok, frm = c.read()
+            if ok and frm is not None:
+                brightness = float(frm.mean())
+        c.release()
+        if brightness > 8.0:
+            found.append(idx)
+    return found
+
+working_cams = []
+if str(args.camera).lower() == "auto":
+    working_cams = probe_cameras()
+    if not working_cams:
+        raise SystemExit("Could not find a working webcam (0 to 3). Check the USB cable or close other camera apps.")
+    non_zero = [c for c in working_cams if c != 0]
+    cam_index = non_zero[0] if non_zero else working_cams[0]
+    print(f"Auto-selected camera {cam_index} (working: {working_cams})")
+else:
+    cam_index = int(args.camera)
+    working_cams = [cam_index]
+
+cap = open_camera(cam_index)
 if not cap.isOpened():
-    raise SystemExit("Could not open the webcam. Close other apps using it, or try --camera 1")
+    raise SystemExit(f"Could not open webcam {cam_index}. Close other apps using it, or try --camera 1")
 
 # ---------- Mode setup ----------
 if args.mode == "mediapipe":
@@ -145,8 +179,8 @@ while True:
 
     cv2.putText(frame, f"{args.mode} | game connected: {len(clients)}", (10, 24),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-    cv2.putText(frame, "Keys: p=pause/resume s=stop b=back c=recenter d=report l/r=calib q=quit",
-                (10, frame.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 240), 1)
+    cv2.putText(frame, "Keys: p=pause/resume s=stop b=back c=recenter d=report n=next cam l/r=calib q=quit",
+                (10, frame.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (240, 240, 240), 1)
     cv2.imshow("tracker", frame)
     k = cv2.waitKey(1) & 0xFF
     if k == ord("q"):
@@ -167,6 +201,18 @@ while True:
         send({"type": "cmd", "cmd": "recenter"})
     if k == ord("d"):
         send({"type": "cmd", "cmd": "report"})
+    if k == ord("n"):
+        if len(working_cams) <= 1:
+            probed = probe_cameras()
+            if probed:
+                working_cams = probed
+        if len(working_cams) > 1:
+            pos = working_cams.index(cam_index) if cam_index in working_cams else -1
+            next_idx = working_cams[(pos + 1) % len(working_cams)]
+            cap.release()
+            cam_index = next_idx
+            cap = open_camera(cam_index)
+            print("Switched to camera", cam_index)
 
 cap.release()
 cv2.destroyAllWindows()

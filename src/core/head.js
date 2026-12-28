@@ -1,74 +1,135 @@
-// src/head.js
+// src/core/head.js
 import * as THREE from 'three';
+import {
+  deviceQuaternion,
+  viewVectors,
+  yawOf,
+  applyYawOffset,
+  anglesFromQuaternion,
+} from './orientation.js';
 
 let trackedCamera = null;
+let lastRawQuat = null;
+let yawOffset = 0;
+let hasInitialRecenter = false;
+let lastSensor = null;
+let lastScreenAngle = 0;
+
+function readScreenAngle() {
+  if (typeof window !== 'undefined' && window.location) {
+    const raw = new URLSearchParams(window.location.search).get('orient');
+    if (raw === '0' || raw === '90' || raw === '180' || raw === '270') {
+      return Number(raw);
+    }
+  }
+  if (typeof window !== 'undefined' && window.screen?.orientation && typeof window.screen.orientation.angle === 'number') {
+    return ((window.screen.orientation.angle % 360) + 360) % 360;
+  }
+  if (typeof window !== 'undefined' && typeof window.orientation === 'number') {
+    return ((window.orientation % 360) + 360) % 360;
+  }
+  return 0;
+}
 
 export function getHeadAngles() {
   if (!trackedCamera) return { roll: 0, pitch: 0, yaw: 0 };
-  const euler = new THREE.Euler().setFromQuaternion(trackedCamera.quaternion, 'YXZ');
-  return {
-    roll: THREE.MathUtils.radToDeg(euler.z),
-    pitch: THREE.MathUtils.radToDeg(euler.x),
-    yaw: THREE.MathUtils.radToDeg(euler.y),
-  };
+  return anglesFromQuaternion(trackedCamera.quaternion);
+}
+
+export function getHeadDebug() {
+  const orient = readScreenAngle();
+  if (!lastSensor || !trackedCamera) {
+    return `orient:${orient} a:- b:- g:- up:- fwdY:-`;
+  }
+  const v = viewVectors(trackedCamera.quaternion);
+  const upStr = v.up.map((n) => n.toFixed(2)).join(',');
+  const fwdY = v.forward[1].toFixed(2);
+  return `orient:${lastScreenAngle} a:${lastSensor.a} b:${lastSensor.b} g:${lastSensor.g} up:${upStr} fwdY:${fwdY}`;
 }
 
 // Handles head orientation for both eyes (same camera objects are used for left/right)
 export function initHead(leftCamera, rightCamera) {
   trackedCamera = leftCamera;
-  // Mobile DeviceOrientation
-  const handleOrientation = (event) => {
-    const alpha = THREE.MathUtils.degToRad(event.alpha ?? 0); // z axis
-    const beta = THREE.MathUtils.degToRad(event.beta ?? 0);   // x axis
-    const gamma = THREE.MathUtils.degToRad(event.gamma ?? 0); // y axis
 
-    // Convert to quaternion (using three.js DeviceOrientationControls algorithm)
-    const zee = new THREE.Vector3(0, 0, 1);
-    const euler = new THREE.Euler();
-    const q0 = new THREE.Quaternion();
-    const q1 = new THREE.Quaternion();
+  try {
+    if (localStorage.getItem('bqHeadMathVersion') !== '2') {
+      localStorage.removeItem('balanceQuestLean');
+      localStorage.setItem('bqHeadMathVersion', '2');
+    }
+  } catch (e) {}
 
-    const orient = 0; // screen orientation (deg) – we keep 0 for simplicity
-    const screenTransform = new THREE.Quaternion();
-    screenTransform.setFromAxisAngle(zee, -THREE.MathUtils.degToRad(orient));
+  const preferAbs = typeof window !== 'undefined' && window.location
+    && new URLSearchParams(window.location.search).get('headabs') === '1';
 
-    const deviceQuaternion = new THREE.Quaternion();
-    const quaternion = new THREE.Quaternion();
-    const PI_2 = Math.PI / 2;
+  let sawNumericAlpha = false;
+  let usingAbs = preferAbs;
+  let absAttached = false;
 
-    // set quaternion from the device orientation angles
-    const _x = beta;
-    const _y = gamma;
-    const _z = alpha;
+  const applyOrientation = (event, fromAbs = false) => {
+    if (typeof event.beta !== 'number' || typeof event.gamma !== 'number') return;
+    if (usingAbs && !fromAbs) return;
 
-    const qx = new THREE.Quaternion();
-    qx.setFromAxisAngle(new THREE.Vector3(1, 0, 0), _x);
-    const qy = new THREE.Quaternion();
-    qy.setFromAxisAngle(new THREE.Vector3(0, 1, 0), _y);
-    const qz = new THREE.Quaternion();
-    qz.setFromAxisAngle(new THREE.Vector3(0, 0, 1), _z);
+    const hasAlpha = typeof event.alpha === 'number';
+    if (hasAlpha && !fromAbs) sawNumericAlpha = true;
+    const alphaDeg = hasAlpha ? event.alpha : 0;
+    const screenAngle = readScreenAngle();
+    lastScreenAngle = screenAngle;
+    lastSensor = {
+      a: Math.round(alphaDeg),
+      b: Math.round(event.beta),
+      g: Math.round(event.gamma),
+    };
 
-    quaternion.multiply(qz).multiply(qx).multiply(qy);
-    quaternion.multiply(screenTransform);
-    deviceQuaternion.copy(quaternion);
-    // Apply to both cameras
-    leftCamera.quaternion.copy(deviceQuaternion);
-    rightCamera.quaternion.copy(deviceQuaternion);
+    lastRawQuat = deviceQuaternion(alphaDeg, event.beta, event.gamma, screenAngle);
+    if (!hasInitialRecenter) {
+      hasInitialRecenter = true;
+      yawOffset = yawOf(lastRawQuat);
+    }
+    const qCam = applyYawOffset(lastRawQuat, yawOffset);
+    leftCamera.quaternion.copy(qCam);
+    rightCamera.quaternion.copy(qCam);
   };
+
+  const handleOrientation = (event) => applyOrientation(event, false);
+  const handleAbsoluteOrientation = (event) => applyOrientation(event, true);
+
+  function attachListeners() {
+    if (preferAbs) {
+      absAttached = true;
+      window.addEventListener('deviceorientationabsolute', handleAbsoluteOrientation, true);
+    } else {
+      window.addEventListener('deviceorientation', handleOrientation, true);
+      setTimeout(() => {
+        if (!sawNumericAlpha && !absAttached) {
+          absAttached = true;
+          usingAbs = true;
+          window.addEventListener('deviceorientationabsolute', handleAbsoluteOrientation, true);
+        }
+      }, 2000);
+    }
+  }
 
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
     // iOS 13+ requires permission
     window.addEventListener('click', () => {
       DeviceOrientationEvent.requestPermission().then((response) => {
         if (response === 'granted') {
-          window.addEventListener('deviceorientation', handleOrientation, true);
+          attachListeners();
         } else {
           console.warn('Device orientation permission denied');
         }
       }).catch(console.error);
-    }, {once: true});
+    }, { once: true });
   } else if (typeof DeviceOrientationEvent !== 'undefined') {
-    window.addEventListener('deviceorientation', handleOrientation, true);
+    attachListeners();
+  }
+
+  const onScreenOrientChange = () => {
+    lastScreenAngle = readScreenAngle();
+  };
+  window.addEventListener('orientationchange', onScreenOrientChange);
+  if (window.screen?.orientation && typeof window.screen.orientation.addEventListener === 'function') {
+    window.screen.orientation.addEventListener('change', onScreenOrientChange);
   }
 
   // Desktop mouse drag fallback
@@ -99,17 +160,25 @@ export function initHead(leftCamera, rightCamera) {
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
 
+  function recenter() {
+    if (lastRawQuat) {
+      yawOffset = yawOf(lastRawQuat);
+      const qCam = applyYawOffset(lastRawQuat, yawOffset);
+      leftCamera.quaternion.copy(qCam);
+      rightCamera.quaternion.copy(qCam);
+    } else {
+      leftCamera.rotation.y = 0;
+      rightCamera.rotation.y = 0;
+    }
+  }
+
   // Recenter function (reset yaw)
   window.addEventListener('keydown', (e) => {
     if (e.key === 'r' || e.key === 'R') {
-      leftCamera.rotation.y = 0;
-      rightCamera.rotation.y = 0;
+      recenter();
     }
   });
 
   // Expose a simple API for UI button
-  window.recenterHead = () => {
-    leftCamera.rotation.y = 0;
-    rightCamera.rotation.y = 0;
-  };
+  window.recenterHead = recenter;
 }

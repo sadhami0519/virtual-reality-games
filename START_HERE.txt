@@ -1,0 +1,11 @@
+BalanceQuest - Quick Start
+==========================
+
+1. Move this whole folder to C:\BalanceQuest (no spaces, not inside OneDrive).
+2. Double-click 1_FIRST_TIME_SETUP.bat ONCE on a new laptop to install everything.
+3. Every time you run a participant session, double-click 2_START_SESSION.bat.
+4. Type the https://... address shown on screen into Chrome on the phone.
+5. Keep the camera window open on the laptop to see the hands and use helper keys.
+6. If anything looks wrong, double-click 3_CHECK_EVERYTHING.bat.
+7. Send CHECK_RESULT.txt and setup_log.txt (both in this folder) to the technical team.
+8. For full step-by-step instructions, open CLINIC_SESSION_GUIDE.md.

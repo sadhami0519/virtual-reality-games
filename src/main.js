@@ -10,6 +10,7 @@ import './games/musicalStatues/index.js';
 import { isTestMode } from './core/mode.js';
 import { ensureAppBuilt } from './core/lifecycle.js';
 import { startHealer } from './core/heal.js';
+import { getHeadDebug } from './core/head.js';
 
 if (!import.meta.env.VITE_CLINIC && isTestMode()) {
     let instrumentsMod = null;
@@ -49,6 +50,10 @@ if (new URLSearchParams(window.location.search).has('debug')) {
   debugOverlay.style.padding = '2px';
   debugOverlay.style.zIndex = '999';
   document.body.appendChild(debugOverlay);
+  new MutationObserver(() => {
+    const txt = debugOverlay.textContent || '';
+    if (txt && !txt.includes('orient:')) debugOverlay.textContent = `${txt} | ${getHeadDebug()}`;
+  }).observe(debugOverlay, { childList: true, characterData: true, subtree: true });
 }
 
 // Global error display (always visible, small text at top)
