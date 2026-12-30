@@ -393,5 +393,38 @@ await runCheck('version.files', async () => {
   assert.ok(changelog.includes(VERSION), `CHANGELOG.md must contain version ${VERSION}`);
 });
 
+await runCheck('calibration.logic', async () => {
+  const {
+    meanStd,
+    bestWindowMean,
+    holdDetected,
+    finaliseRange,
+    neutralFromSamples,
+    buildCalibration,
+  } = await import('../src/core/calibLogic.js');
+  const r = (x) => Math.round(x * 1000) / 1000 + 0;
+  const ms = meanStd([2, 4, 4, 4, 5, 5, 7, 9]);
+  assert.equal(`${r(ms.mean)} ${r(ms.std)}`, '5 2');
+  assert.equal(r(bestWindowMean([[0, 1], [0.5, 1], [1, 2], [1.5, 6], [2, 6], [2.5, 6], [3, 2]], 1.0)), 6);
+  const A = [0, 1, 2, 4, 6, 6, 9, 9, 9, 9, 9].map((v, i) => [i * 0.2, v]);
+  const B = [0, 1, 2, 4, 6, 8, 9, 9, 9, 9, 9, 9, 9, 9].map((v, i) => [i * 0.2, v]);
+  const C = Array.from({ length: 14 }, (_, i) => [i * 0.2, 3]);
+  assert.equal(`${holdDetected(A, 2.0, 9)} ${holdDetected(B, 2.6, 9)} ${holdDetected(C, 2.6, 3)}`, 'false true false');
+  const f = (p) => { const o = finaliseRange(p); return `${o.value}/${o.flagged}`; };
+  assert.equal([null, 2, 12.34, 30, 3.5].map(f).join(' '), '8/true 8/true 12.34/false 20/false 4/false');
+  const S1 = Array.from({ length: 40 }, (_, i) => [i / 10, i < 10 ? 20 : 1.0, i < 10 ? 15 : -2.0]);
+  const S2 = Array.from({ length: 40 }, (_, i) => [i / 10, i % 2 ? 6 : 0, 0]);
+  const n1 = neutralFromSamples(S1);
+  const n2 = neutralFromSamples(S2);
+  assert.equal(`${r(n1.roll)} ${r(n1.pitch)} ${n1.stable} ${n2.stable}`, '1 -2 true false');
+  assert.equal(
+    Object.keys(buildCalibration({
+      neutralRoll: 1, neutralPitch: 2, left: 8, right: 9, forward: 7, back: 6,
+      participantId: 'P1', createdAt: 'x', flags: [],
+    })).join(','),
+    'version,participantId,createdAt,neutralRoll,neutralPitch,left,right,forward,back,flags'
+  );
+});
+
 console.log(`${passed} passed, ${failed} failed, ${skipped} skipped`);
 if (failed > 0) process.exit(1);

@@ -93,3 +93,20 @@ export function playMilestone() {
   playPluck(783.99, now);        // G5
   playPluck(1046.50, now + 0.12); // C6
 }
+
+export function playCue(freqHz = 520, seconds = 0.12) {
+  if (!audioCtx || audioCtx.state !== 'running' || !masterGain) return;
+  const now = audioCtx.currentTime;
+  const dur = Math.max(0.03, Number(seconds) || 0.12);
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freqHz, now);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.08, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  osc.connect(gain);
+  gain.connect(masterGain);
+  osc.start(now);
+  osc.stop(now + dur + 0.01);
+}

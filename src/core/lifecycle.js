@@ -9,6 +9,7 @@ import { getActiveGame, setActiveGame } from './gameRegistry.js';
 import { initStereo, renderStereo } from './stereo.js';
 import { getAlign } from './alignment.js';
 import { initHud3D, updateHud3D } from './hud3d.js';
+import { initCalibration3D, updateCalibration3D, cancelCalibration3D } from './calibration3d.js';
 import { initScenery, updateScenery, setTheme } from './scenery.js';
 import { isTestMode } from './mode.js';
 import { guardGame, showFatal, isFatalShown } from './bootGuard.js';
@@ -24,12 +25,31 @@ let leanInited = false;
 let rafStarted = false;
 let watchdogTimer = null;
 let watchdogRunId = 0;
+let totalUpdateCount = 0;
 
 function clearWatchdog() {
   if (watchdogTimer) {
     clearTimeout(watchdogTimer);
     watchdogTimer = null;
   }
+}
+
+export function armWatchdog(gameId) {
+  watchdogRunId += 1;
+  const expectedRunId = watchdogRunId;
+  const expectedGameId = gameId || getActiveGame()?.id || null;
+  const updatesAtStart = totalUpdateCount;
+  clearWatchdog();
+  watchdogTimer = setTimeout(() => {
+    watchdogTimer = null;
+    if (expectedRunId !== watchdogRunId || isFatalShown() || window.__calibrating) return;
+    const cur = getActiveGame();
+    if (!cur || cur.id !== expectedGameId) return;
+    const st = typeof cur.getState === 'function' ? cur.getState() : null;
+    if (!st || !st.startTime || totalUpdateCount - updatesAtStart < 30) {
+      showFatal(cur.id, new Error('The game did not start (watchdog)'));
+    }
+  }, 3000);
 }
 
 const initialisedGames = new Set();
@@ -113,6 +133,7 @@ export async function ensureAppBuilt() {
     setTheme(getActiveGame()?.theme);
     initStereo(leftCamera, rightCamera);
     initHud3D();
+    initCalibration3D(scene);
     initHead(leftCamera, rightCamera);
     if (!leanInited) {
       initLean();
@@ -131,8 +152,6 @@ export async function ensureAppBuilt() {
       rafStarted = true;
       let lastSceneryTime = null;
       let updateCount = 0;
-      let sawCountdown = false;
-      let countdownRunId = 0;
       let lastUpdateErrMsg = null;
       let updateErrStreak = 0;
 
@@ -186,6 +205,7 @@ export async function ensureAppBuilt() {
           try {
             game.update(sceneryDt);
             updateCount += 1;
+            totalUpdateCount += 1;
             updateErrStreak = 0;
             lastUpdateErrMsg = null;
           } catch (err) {
@@ -199,31 +219,7 @@ export async function ensureAppBuilt() {
           }
         }
 
-        if (typeof window.__countdown === 'number') {
-          if (!sawCountdown) {
-            sawCountdown = true;
-            watchdogRunId += 1;
-            countdownRunId = watchdogRunId;
-            clearWatchdog();
-          }
-        } else if (sawCountdown) {
-          sawCountdown = false;
-          const expectedRunId = countdownRunId;
-          const expectedGameId = game ? game.id : null;
-          const updatesAtEnd = updateCount;
-          clearWatchdog();
-          watchdogTimer = setTimeout(() => {
-            watchdogTimer = null;
-            if (expectedRunId !== watchdogRunId || isFatalShown()) return;
-            const cur = getActiveGame();
-            if (!cur || cur.id !== expectedGameId) return;
-            const st = typeof cur.getState === 'function' ? cur.getState() : null;
-            if (!st || !st.startTime || updateCount - updatesAtEnd < 30) {
-              showFatal(cur.id, new Error('The game did not start (watchdog)'));
-            }
-          }, 3000);
-        }
-
+        runSafe(() => updateCalibration3D(sceneryDt));
         runSafe(() => updateHud3D());
         if (window.__stereo) {
           renderStereo(renderer, scene);
@@ -333,6 +329,9 @@ function exitTo(target, reason) {
   }
   watchdogRunId += 1;
   clearWatchdog();
+  if (typeof window !== 'undefined' && window.__calibrating) {
+    cancelCalibration3D();
+  }
   if (typeof uiCallbacks.clearCountdown === 'function') uiCallbacks.clearCountdown();
 
   const active = getActiveGame();

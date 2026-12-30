@@ -86,6 +86,7 @@ export function initHelperBar() {
   }
 
   function isInPlayAfterGrace() {
+    if (window.__calibrating) return false;
     if (typeof window.__countdown === 'number') return false;
     const home = document.getElementById('homeScreen');
     const start = document.getElementById('startScreen');

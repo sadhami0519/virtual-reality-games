@@ -5,11 +5,13 @@
  */
 import logger from './core/logger.js';
 import { listGames, getActiveGame, setActiveGame } from './core/gameRegistry.js';
-import { startCalibration, getCalibration, cancelCalibration, isCalibrated, isSensorMissing } from './core/lean.js';
+import { isSensorMissing, isSimulated } from './core/lean.js';
+import { runCalibration, cancelCalibration3D } from './core/calibration3d.js';
 import { isTestMode } from './core/mode.js';
 import { VERSION } from './core/version.js';
 import { fileBaseName } from './core/fileNames.js';
 import {
+  armWatchdog,
   ensureAppBuilt,
   enterGame,
   leaveToHome,
@@ -295,9 +297,10 @@ export function initUI() {
     <div id="setupControlsContainer" style="display:flex; flex-direction:column; align-items:center; width:100%;"></div>
     <div id="gameSetupOptions" style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center; margin-bottom:12px;"></div>
     ${safetyChecklistHtml}
+    <div id="leanCalibNote" style="display:none; font-size:18px; line-height:1.4; max-width:560px; margin:0 0 10px 0; text-align:center; background:rgba(244,241,234,0.85); color:#1F2A33; padding:8px 14px; border-radius:8px;">The lean set-up (about 40 seconds) happens inside the headset right after the countdown.</div>
     <div id="setupNotice" style="font-size:20px; font-weight:bold; color:#8B1E13; background:rgba(244,241,234,0.92); padding:6px 14px; border-radius:8px; min-height:28px; margin-bottom:10px; text-align:center;"></div>
     <div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center;">
-      <button id="calibrateLeanBtn" style="display:none; font-size:22px; min-height:64px; padding:12px 22px; cursor:pointer; background:#F4F1EA; color:#1F2A33; border:2px solid #2F4858; border-radius:8px; font-weight:bold;">Calibrate lean</button>
+      <button id="calibrateLeanBtn" style="display:none; font-size:22px; min-height:64px; padding:12px 22px; cursor:pointer; background:#F4F1EA; color:#1F2A33; border:2px solid #2F4858; border-radius:8px; font-weight:bold;">Test the lean set-up</button>
       <button id="startBtn" style="font-size:22px; min-height:64px; padding:12px 32px; cursor:pointer; background:#3FB8AF; color:#1F2A33; border:none; border-radius:8px; font-weight:bold;">Start</button>
     </div>
   </div>`;
@@ -308,6 +311,7 @@ export function initUI() {
   const setupControlsContainer = document.getElementById('setupControlsContainer');
   const gameSetupOptions = document.getElementById('gameSetupOptions');
   const setupNotice = document.getElementById('setupNotice');
+  const leanCalibNote = document.getElementById('leanCalibNote');
   const calibrateLeanBtn = document.getElementById('calibrateLeanBtn');
 
   function syncActiveGlobals() {
@@ -503,8 +507,13 @@ export function initUI() {
       }
     }
 
+    if (leanCalibNote) {
+      leanCalibNote.style.display = (active && active.needsLean) ? 'block' : 'none';
+    }
     if (calibrateLeanBtn) {
-      calibrateLeanBtn.style.display = (has('calibrate') || (active && active.needsLean)) ? 'inline-block' : 'none';
+      const showTestCalib = isTestMode() && (has('calibrate') || (active && active.needsLean));
+      calibrateLeanBtn.style.display = showTestCalib ? 'inline-block' : 'none';
+      calibrateLeanBtn.textContent = 'Test the lean set-up';
     }
     syncActiveGlobals();
 
@@ -633,31 +642,17 @@ export function initUI() {
   app.appendChild(calibrationOverlay);
 
   if (calibrateLeanBtn) {
-    calibrateLeanBtn.addEventListener('click', () => {
+    calibrateLeanBtn.addEventListener('click', async () => {
+      if (!isTestMode()) return;
       if (setupNotice) setupNotice.textContent = '';
-      startCalibration();
-      calibrationOverlay.style.display = 'flex';
-      const pollCalib = () => {
-        const c = getCalibration();
-        if (c.done) {
-          calibrationOverlay.innerHTML = '<div style="font-size:2.4rem; font-weight:bold;">Calibration complete!</div>';
-          setTimeout(() => { calibrationOverlay.style.display = 'none'; }, 1000);
-          return;
-        }
-        calibrationOverlay.innerHTML = `<div style="font-size:1.5rem; margin-bottom:0.5rem;">Step ${c.step} of 5</div>
-          <div style="font-size:2.5rem; font-weight:bold; margin-bottom:0.6rem;">${c.label}</div>
-          <div style="font-size:3.5rem;">${c.secondsLeft}</div>
-          <button id="cancelCalibBtn" style="margin-top:1.5rem; font-size:1.2rem; padding:0.4em 1em; cursor:pointer;">Cancel</button>`;
-        const cancelBtn = document.getElementById('cancelCalibBtn');
-        if (cancelBtn) {
-          cancelBtn.onclick = () => {
-            cancelCalibration();
-            calibrationOverlay.style.display = 'none';
-          };
-        }
-        requestAnimationFrame(pollCalib);
-      };
-      pollCalib();
+      syncActiveGlobals();
+      await ensureAppBuilt();
+      startScreen.style.display = 'none';
+      await new Promise((r) => setTimeout(r, 3000));
+      if (typeof window.recenterHead === 'function') window.recenterHead();
+      await runCalibration({ participantId: window.__participantId || 'P001', isTest: true });
+      startScreen.style.display = 'flex';
+      if (setupNotice) setupNotice.textContent = 'Calibration test finished';
     });
   }
 
@@ -821,6 +816,11 @@ export function initUI() {
   window.__abortToHome = abortToHome;
 
   function handleBackAction() {
+    if (window.__calibrating) {
+      cancelCalibration3D();
+      leaveToSetup('calibCancel');
+      return;
+    }
     if (countdownOverlay.style.display !== 'none') {
       cancelCountdown();
       return;
@@ -1127,11 +1127,25 @@ export function initUI() {
         // Auto-recentre on wherever the participant is looking before starting
         window.__autoRecentered = typeof window.recenterHead === 'function';
         if (window.__autoRecentered) window.recenterHead();
-        // Start actual game
-        const game = getActiveGame();
-        if (game && typeof game.onStart === 'function') game.onStart();
-        hud.style.display = 'flex';
-        recenterBtn.style.display = 'none';
+        (async () => {
+          if (window.__needsCalibration) {
+            const res = await runCalibration({
+              participantId: window.__participantId || 'P001',
+              isTest: isTestMode(),
+            });
+            if (!res || res.status === 'cancelled') return;
+            if (window.__calibResult && window.__sessionMeta) {
+              window.__sessionMeta.calibrationMs = window.__calibResult.durationMs;
+            }
+            if (typeof window.recenterHead === 'function') window.recenterHead();
+          }
+          // Start actual game
+          const game = getActiveGame();
+          armWatchdog(game?.id);
+          if (game && typeof game.onStart === 'function') game.onStart();
+          hud.style.display = 'flex';
+          recenterBtn.style.display = 'none';
+        })();
         return;
       }
       seconds--;
@@ -1146,9 +1160,15 @@ export function initUI() {
     if (!btn) return;
     if (!validateSetupState()) return;
     const active = getActiveGame();
-    if (active && active.needsLean && !isCalibrated()) {
-      if (setupNotice) setupNotice.textContent = 'Please calibrate first';
-      return;
+    window.__needsCalibration = Boolean(active && active.needsLean);
+    if (!import.meta.env.VITE_CLINIC && isTestMode()) {
+      const sp = new URLSearchParams(window.location.search);
+      if (isSimulated() && sp.get('calibtest') !== '1') {
+        window.__needsCalibration = false;
+      }
+      if (sp.get('skipcalib') === '1') {
+        window.__needsCalibration = false;
+      }
     }
     if (setupNotice) setupNotice.textContent = '';
     requestFullscreenAndLandscape();

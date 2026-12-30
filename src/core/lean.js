@@ -17,6 +17,7 @@ const DEFAULT_CALIB = {
 const ALPHA = 0.2;
 const EMERGENCY_DEG = 30;
 
+// Deprecated: old DOM-based calibration routine (kept for reference only)
 const CALIB_STEPS = [
   { key: 'neutral', label: 'Hold upright neutral', durationSec: 3 },
   { key: 'left', label: 'Lean comfortable LEFT', durationSec: 2 },
@@ -93,7 +94,7 @@ function loadCalibration() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CALIB };
     const p = JSON.parse(raw);
-    return {
+    const base = {
       neutralRoll: Number.isFinite(p.neutralRoll) ? p.neutralRoll : 0,
       neutralPitch: Number.isFinite(p.neutralPitch) ? p.neutralPitch : 0,
       left: clampRange(p.left),
@@ -101,15 +102,64 @@ function loadCalibration() {
       forward: clampRange(p.forward),
       back: clampRange(p.back),
     };
+    if (p && p.version === 2) {
+      return {
+        version: 2,
+        participantId: p.participantId || 'P001',
+        createdAt: p.createdAt || '',
+        ...base,
+        flags: Array.isArray(p.flags) ? [...p.flags] : [],
+      };
+    }
+    return base;
   } catch (e) {
     return { ...DEFAULT_CALIB };
   }
 }
 
-function saveCalibration(c) {
+export function saveCalibration(obj) {
+  if (!obj || typeof obj !== 'object' || obj.version !== 2) return false;
+  const nums = ['neutralRoll', 'neutralPitch', 'left', 'right', 'forward', 'back'];
+  for (const k of nums) {
+    if (typeof obj[k] !== 'number' || !Number.isFinite(obj[k])) return false;
+  }
+  if (obj.left <= 0 || obj.right <= 0 || obj.forward <= 0 || obj.back <= 0) return false;
+  const stored = {
+    ...obj,
+    neutralRoll: obj.neutralRoll,
+    neutralPitch: obj.neutralPitch,
+    left: clampRange(obj.left),
+    right: clampRange(obj.right),
+    forward: clampRange(obj.forward),
+    back: clampRange(obj.back),
+  };
+  calib = stored;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(c));
-  } catch (e) {}
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+export function getCalibrationAngles() {
+  if (isSimulated()) {
+    stepSim(performance.now());
+    return { roll: simX * 12, pitch: simY * 12 };
+  }
+  const { roll, pitch } = getHeadAngles();
+  return { roll, pitch };
+}
+
+export function hasValidCalibration() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    const p = JSON.parse(raw);
+    return Boolean(p && p.version === 2 && Number.isFinite(p.left) && Number.isFinite(p.right) && Number.isFinite(p.forward) && Number.isFinite(p.back));
+  } catch (e) {
+    return calib && calib.version === 2;
+  }
 }
 
 export function isSimulated() {
@@ -208,7 +258,9 @@ export function setLeanRange(rangeObj = {}) {
     forward: rangeObj.forward !== undefined ? clampRange(rangeObj.forward) : calib.forward,
     back: rangeObj.back !== undefined ? clampRange(rangeObj.back) : calib.back,
   };
-  saveCalibration(calib);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(calib));
+  } catch (e) {}
   return { ...calib };
 }
 

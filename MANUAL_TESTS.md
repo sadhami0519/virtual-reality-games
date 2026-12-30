@@ -205,3 +205,11 @@
   - `?orient=0|90|180|270` if the view is rotated or upside down.
   - `?headabs=1` if the view drifts or jitters.
 - After updating head orientation math (`bqHeadMathVersion = 2`), run Phone Check steps 3 and 4 again and recalibrate lean (the old calibration is cleared automatically).
+
+## Lean calibration
+- Open `?test=1&game=leanLight&calibtest=1&countdown=1&duration=20` and press **Start**.
+- The keys `J`, `L`, `I`, `K` move the teal dot.
+- Follow the prompts: sit still 4 s, lean left (hold `J`), right (hold `L`), forward (hold `I`), back (hold `K`). Each step ends early after about a second of holding.
+- Leaving the keys alone for a lean step shows `"Please lean a little further"` once and then continues with the default range.
+- Pressing `Esc` during calibration returns to setup and nothing is saved.
+- After calibration completes, the game starts; the JSON session config contains `leanCalibration` with `version: 2`, `participantId`, and `flags`.
